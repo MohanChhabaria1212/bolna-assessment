@@ -181,8 +181,5 @@ retry is safe.
   only causes retries.
 - **Queue in front of ingestion**: acknowledge the webhook quickly and process
   asynchronously, if volume or provider timeouts require it.
-- **Operations**: metrics (duplicate rate, late-event rate), structured logs,
-  retention or partitioning for `call_events`, pagination on the events
-  endpoint.
 - **Rebuild job**: recompute `calls` from `call_events`, to verify or repair
   the summary table.
