@@ -44,6 +44,18 @@ uv sync
 uv run pytest
 ```
 
+## Project layout
+
+| Path | What it holds |
+|---|---|
+| `app/main.py` | The FastAPI app and its four endpoints |
+| `app/schemas.py` | Request and response bodies (Pydantic) |
+| `app/models.py` | The two tables (SQLAlchemy) and the status ranks |
+| `app/repository.py` | All database reads and writes, including `SAVE_EVENT` |
+| `app/db.py` | Database connection settings |
+| `alembic/` | Database migrations |
+| `tests/test_calls.py` | Tests, run against Postgres |
+
 ## API
 
 | Method | Path | Purpose |
@@ -67,6 +79,13 @@ Alembic migration in `alembic/versions/`:
   `event_id` is the primary key.
 - **`calls`** has one row per call holding its current status. It is a summary
   of `call_events`, kept so that reading a call is a single primary-key lookup.
+
+Schema changes go through Alembic:
+
+```bash
+uv run alembic revision --autogenerate -m "describe the change"
+uv run alembic upgrade head
+```
 
 ## How an event is processed
 
@@ -122,6 +141,21 @@ retry is safe.
   that way.
 - **`event_id` is unique across calls and providers.**
 
+## Known limits
+
+- **A lost final event leaves a call in `in-progress`.** The service cannot
+  tell "still ongoing" from "the `completed` webhook never arrived". Fixing it
+  needs a job that asks the provider about calls that have been open too long.
+- **Statuses outside the five are rejected with `422`.** A provider that also
+  sends `busy` or `no-answer` would keep retrying those events.
+- **A reused `call_id` is treated as the same call** and stays at its earlier
+  final status.
+- **A null character in an id or in `metadata` is not validated.** Postgres
+  cannot store it, so the request is expected to fail with a `500` instead of
+  a `422`.
+- **`metadata` has no size limit**, and it is returned by the events endpoint
+  only, not with the call's state.
+
 ## Tests
 
 `tests/test_calls.py` covers:
@@ -130,6 +164,8 @@ retry is safe.
 - a duplicate is stored once and never moves a status back;
 - every event delivered four times, shuffled and sent concurrently, gives one
   row per event and the correct state;
+- a repeated `event_id` with a different payload, or for a different call,
+  changes nothing;
 - `completed` vs `failed` in both orders, same-status ties, 404s and
   validation.
 
