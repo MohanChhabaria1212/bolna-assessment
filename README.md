@@ -141,21 +141,6 @@ retry is safe.
   that way.
 - **`event_id` is unique across calls and providers.**
 
-## Known limits
-
-- **A lost final event leaves a call in `in-progress`.** The service cannot
-  tell "still ongoing" from "the `completed` webhook never arrived". Fixing it
-  needs a job that asks the provider about calls that have been open too long.
-- **Statuses outside the five are rejected with `422`.** A provider that also
-  sends `busy` or `no-answer` would keep retrying those events.
-- **A reused `call_id` is treated as the same call** and stays at its earlier
-  final status.
-- **A null character in an id or in `metadata` is not validated.** Postgres
-  cannot store it, so the request is expected to fail with a `500` instead of
-  a `422`.
-- **`metadata` has no size limit**, and it is returned by the events endpoint
-  only, not with the call's state.
-
 ## Tests
 
 `tests/test_calls.py` covers:
