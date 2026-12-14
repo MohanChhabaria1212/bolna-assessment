@@ -2,8 +2,6 @@ import os
 
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
-from app.models import Base
-
 DATABASE_URL = os.environ.get(
     "DATABASE_URL", "postgresql+psycopg://postgres:postgres@localhost:5433/calls"
 )
@@ -13,6 +11,10 @@ LOCK_TIMEOUT_MS = 5000
 def create_engine() -> AsyncEngine:
     return create_async_engine(
         DATABASE_URL,
+        # Every request runs a single statement, and a single statement is
+        # atomic by itself, so each one is committed as it runs: one round
+        # trip to the database instead of BEGIN, statement, COMMIT.
+        isolation_level="AUTOCOMMIT",
         connect_args={
             # timezone: UTC session so timestamps are returned the same way
             # everywhere.
@@ -22,8 +24,3 @@ def create_engine() -> AsyncEngine:
             "options": f"-c timezone=UTC -c lock_timeout={LOCK_TIMEOUT_MS}"
         },
     )
-
-
-async def create_tables(engine: AsyncEngine) -> None:
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)

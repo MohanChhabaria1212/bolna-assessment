@@ -5,7 +5,8 @@ state of any call. Events can arrive duplicated and out of order; the state
 returned is the same whatever order they arrive in and however many times each
 one is delivered.
 
-Stack: Python 3.13, FastAPI, PostgreSQL 16, SQLAlchemy 2 (async) on psycopg 3.
+Stack: Python 3.13, FastAPI, PostgreSQL 16, SQLAlchemy 2 (async) on psycopg 3,
+Alembic for migrations.
 
 ## Run it
 
@@ -13,7 +14,9 @@ Stack: Python 3.13, FastAPI, PostgreSQL 16, SQLAlchemy 2 (async) on psycopg 3.
 docker compose up --build        # API on http://localhost:8000, docs at /docs
 ```
 
-If port 8000 is taken: `APP_PORT=8001 docker compose up --build`.
+The container applies the database migrations (`alembic upgrade head`) and
+then starts the API. If port 8000 is taken:
+`APP_PORT=8001 docker compose up --build`.
 
 ```bash
 curl -X POST localhost:8000/webhooks/call-events \
@@ -31,7 +34,8 @@ curl localhost:8000/calls/call_xyz
 ## Run the tests
 
 The tests run against a real Postgres, because the behaviour under test
-depends on its unique keys and row locks. The compose database is published on host port 5433 so it cannot collide
+depends on its unique keys and row locks. The test run applies the migrations
+itself. The compose database is published on host port 5433 so it cannot collide
 with a local Postgres on 5432.
 
 ```bash
@@ -56,7 +60,8 @@ empty id) returns `422`.
 
 ## Data model
 
-Two tables, defined as SQLAlchemy models in `app/models.py`:
+Two tables, defined as SQLAlchemy models in `app/models.py` and created by the
+Alembic migration in `alembic/versions/`:
 
 - **`call_events`** is an append-only log with one row per distinct event.
   `event_id` is the primary key.
@@ -65,17 +70,17 @@ Two tables, defined as SQLAlchemy models in `app/models.py`:
 
 ## How an event is processed
 
-`save_event` in `app/repository.py` runs these steps in one transaction:
+Saving an event is a single SQL statement (`SAVE_EVENT` in
+`app/repository.py`), so it is atomic: either the event is stored and its call
+is up to date, or nothing changed. It is also one round trip to the database.
+The statement does three things:
 
-1. **Make sure the call row exists** with `INSERT ... ON CONFLICT (call_id) DO
-   NOTHING`. A row lock needs a row, so the first event of a call creates it.
-2. **Lock the call** with `SELECT ... FOR UPDATE`. Any other request for the
-   same call waits here until this one commits, for at most 5 seconds
-   (`lock_timeout`).
-3. **Record the event** with `INSERT ... ON CONFLICT (event_id) DO NOTHING`.
-   If nothing was inserted the event is a duplicate: roll back and stop.
-4. **Advance the call** only if the event outranks the stored status
-   (`Call.apply_event`), then commit.
+1. **Insert the event** with `ON CONFLICT (event_id) DO NOTHING`. A repeated
+   `event_id` inserts nothing, and the next step then has nothing to work with.
+2. **Create or update the call**, only for a new event:
+   `INSERT ... ON CONFLICT (call_id) DO UPDATE ... WHERE <new event wins>`.
+3. **Return whether the event was new**, which becomes `duplicate` in the
+   response.
 
 **Duplicates.** The primary key on `event_id` decides whether an event is new.
 There is no "check, then insert" gap for two simultaneous deliveries to slip
@@ -94,15 +99,18 @@ only to break a tie between two events with the same status (earliest wins,
 then `event_id`), which keeps the reported `status_timestamp` order-independent
 too.
 
-**Concurrency.** Because of the lock in step 2, two webhooks for the same call
-are processed one after the other. The second one compares itself against the
-row the first one committed, so a lower-ranked event can never overwrite a
-higher-ranked one. Events for different calls do not block each other.
+**Concurrency.** `ON CONFLICT ... DO UPDATE` locks the call row. If two
+webhooks for the same call arrive together, the second waits for the first to
+finish and then compares itself against the committed row, so a lower-ranked
+event can never overwrite a higher-ranked one. Events for different calls do
+not block each other. The wait is capped at 5 seconds (`lock_timeout` in
+`app/db.py`); a request that times out fails, the provider retries, and the
+retry is safe.
 
 ## Assumptions
 
 - **`completed` beats `failed`.** The brief does not say what to do if a
-  provider reports both for one call. I rank `completed` higher, so the answer
+  provider reports both for one call. `completed` ranks higher, so the answer
   is the same whichever arrives first.
 - **First payload wins for a repeated `event_id`.** If the same `event_id`
   arrives again with different content, it is treated as a duplicate and
@@ -133,12 +141,6 @@ higher-ranked one. Events for different calls do not block each other.
   this model, and namespace `event_id` by provider.
 - **Flag anomalies**: record and alert on a repeated `event_id` with a
   different payload, or a call with both `failed` and `completed`.
-- **Migrations**: tables are created at startup with `create_all`; Alembic
-  would replace that once the schema needs to change.
-- **Fewer round trips**: ingestion is four statements per event. The same
-  logic fits in one `INSERT ... ON CONFLICT DO UPDATE ... WHERE` statement,
-  which takes the same row lock implicitly; I chose the explicit lock because
-  it is easier to read and reason about.
 - **Rate limiting**: left to the gateway. Rejecting provider webhooks with 429
   only causes retries.
 - **Queue in front of ingestion**: acknowledge the webhook quickly and process

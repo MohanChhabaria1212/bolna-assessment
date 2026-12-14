@@ -9,6 +9,8 @@ import uuid
 
 import httpx
 import pytest
+from alembic import command
+from alembic.config import Config
 
 from app.main import app
 
@@ -19,6 +21,12 @@ LIFECYCLE = [
     ("failed", "2024-01-15T10:31:00Z"),
     ("completed", "2024-01-15T10:32:00Z"),
 ]
+
+
+@pytest.fixture(scope="session", autouse=True)
+def migrated_database():
+    """Create the tables the same way production does: with the migrations."""
+    command.upgrade(Config("alembic.ini"), "head")
 
 
 @pytest.fixture

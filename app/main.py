@@ -6,7 +6,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import repository
-from app.db import create_engine, create_tables
+from app.db import create_engine
 from app.models import FINAL_STATUSES
 from app.schemas import CallOut, EventIn, EventOut, EventSaved
 
@@ -16,7 +16,6 @@ logger = logging.getLogger("call_status")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.engine = create_engine()
-    await create_tables(app.state.engine)
     yield
     await app.state.engine.dispose()
 
