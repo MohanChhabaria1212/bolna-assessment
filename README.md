@@ -51,7 +51,7 @@ uv run pytest
 | `app/main.py` | The FastAPI app and its four endpoints |
 | `app/schemas.py` | Request and response bodies (Pydantic) |
 | `app/models.py` | The two tables (SQLAlchemy) and the status ranks |
-| `app/repository.py` | All database reads and writes, including `SAVE_EVENT` |
+| `app/repository.py` | All database reads and writes, including `save_event` |
 | `app/db.py` | Database connection settings |
 | `alembic/` | Database migrations |
 | `tests/test_calls.py` | Tests, run against Postgres |
@@ -89,8 +89,8 @@ uv run alembic upgrade head
 
 ## How an event is processed
 
-Saving an event is a single SQL statement (`SAVE_EVENT` in
-`app/repository.py`), so it is atomic: either the event is stored and its call
+Saving an event is a single SQL statement, built with SQLAlchemy's query
+builder in `save_event` (`app/repository.py`), so it is atomic: either the event is stored and its call
 is up to date, or nothing changed. It is also one round trip to the database.
 The statement does three things:
 
